@@ -31,6 +31,25 @@ try {
 const TMP_DATA_FILE = path.join('/tmp', 'chamcong_data.json');
 const FIREBASE_DB_URL = 'https://web-cham-cong-2dfd8-default-rtdb.asia-southeast1.firebasedatabase.app/chamcong_hiree.json';
 
+// Chuẩn hóa cấu trúc dữ liệu (Firebase tự động bỏ qua mảng rỗng [] nên cần khôi phục đủ các mảng)
+function normalizeData(raw) {
+  const obj = (raw && typeof raw === 'object') ? raw : {};
+  const toArr = (v) => Array.isArray(v)
+    ? v.filter(Boolean)
+    : (v && typeof v === 'object' ? Object.values(v).filter(Boolean) : []);
+  return {
+    settings: (obj.settings && typeof obj.settings === 'object')
+      ? obj.settings
+      : { projectName: "Chấm công đội_HIREE" },
+    teams: toArr(obj.teams).map(t => ({
+      ...t,
+      workers: toArr(t.workers)
+    })),
+    attendance: toArr(obj.attendance),
+    advances: toArr(obj.advances)
+  };
+}
+
 // Đọc dữ liệu: Ưu tiên Firebase Cloud vĩnh viễn, fallback Cloud KV, /tmp và local JSON
 async function readData() {
   // 1. ƯU TIÊN SỐ 1: Firebase Realtime Database Cloud (Lưu trữ vĩnh viễn toàn cầu)
@@ -38,8 +57,8 @@ async function readData() {
     const fbRes = await fetch(FIREBASE_DB_URL);
     if (fbRes.ok) {
       const fbData = await fbRes.json();
-      if (fbData && typeof fbData === 'object' && Array.isArray(fbData.attendance)) {
-        return fbData;
+      if (fbData && typeof fbData === 'object' && (fbData.attendance || fbData.teams || fbData.advances || fbData.settings)) {
+        return normalizeData(fbData);
       }
     }
   } catch (e) {
@@ -57,7 +76,8 @@ async function readData() {
       });
       const json = await res.json();
       if (json && json.result) {
-        return typeof json.result === 'string' ? JSON.parse(json.result) : json.result;
+        const parsed = typeof json.result === 'string' ? JSON.parse(json.result) : json.result;
+        return normalizeData(parsed);
       }
     } catch (e) {
       console.error('Lỗi đọc từ Cloud KV:', e);
@@ -68,7 +88,7 @@ async function readData() {
   if (process.env.VERCEL && fs.existsSync(TMP_DATA_FILE)) {
     try {
       const raw = fs.readFileSync(TMP_DATA_FILE, 'utf8');
-      return JSON.parse(raw);
+      return normalizeData(JSON.parse(raw));
     } catch (e) {}
   }
 
@@ -77,12 +97,12 @@ async function readData() {
     const filePath = fs.existsSync(DATA_FILE) ? DATA_FILE : path.join(__dirname, 'data', 'chamcong_data.json');
     if (fs.existsSync(filePath)) {
       const raw = fs.readFileSync(filePath, 'utf8');
-      return JSON.parse(raw);
+      return normalizeData(JSON.parse(raw));
     }
   } catch (error) {
     console.error('Lỗi khi đọc file dữ liệu:', error);
   }
-  return { settings: { projectName: "Chấm công đội_HIREE" }, teams: [], attendance: [], advances: [] };
+  return normalizeData({});
 }
 
 // Lưu dữ liệu: Ghi đồng thời lên Firebase Cloud vĩnh viễn, Cloud KV, /tmp và local JSON
@@ -410,43 +430,61 @@ app.delete('/api/attendance/:id', async (req, res) => {
 
 // 7. Quản lý Tạm ứng (Advances)
 app.post('/api/advances', async (req, res) => {
-  const data = await readData();
-  const team = data.teams.find(t => t.id === req.body.teamId);
-  const newAdv = {
-    id: 'adv_' + Date.now(),
-    date: req.body.date || new Date().toISOString().slice(0, 10),
-    teamId: req.body.teamId,
-    teamName: team ? team.name : req.body.teamName || '',
-    amount: Number(req.body.amount) || 0,
-    recipient: req.body.recipient || '',
-    reason: req.body.reason || '',
-    note: req.body.note || ''
-  };
-  data.advances.push(newAdv);
-  await saveData(data);
-  res.json({ success: true, advance: newAdv });
+  try {
+    const data = await readData();
+    if (!Array.isArray(data.advances)) data.advances = [];
+    const team = (data.teams || []).find(t => t.id === req.body.teamId);
+    const newAdv = {
+      id: 'adv_' + Date.now(),
+      date: req.body.date || new Date().toISOString().slice(0, 10),
+      teamId: req.body.teamId,
+      teamName: team ? team.name : req.body.teamName || '',
+      amount: Number(req.body.amount) || 0,
+      recipient: req.body.recipient || '',
+      reason: req.body.reason || '',
+      note: req.body.note || ''
+    };
+    data.advances.push(newAdv);
+    await saveData(data);
+    res.json({ success: true, advance: newAdv });
+  } catch (err) {
+    console.error('Lỗi tạo phiếu tạm ứng:', err);
+    res.status(500).json({ success: false, message: 'Lỗi máy chủ khi lưu phiếu tạm ứng: ' + err.message });
+  }
 });
 
 app.put('/api/advances/:id', async (req, res) => {
-  const data = await readData();
-  const index = data.advances.findIndex(a => a.id === req.params.id);
-  if (index === -1) {
-    return res.status(404).json({ success: false, message: 'Không tìm thấy phiếu tạm ứng' });
+  try {
+    const data = await readData();
+    if (!Array.isArray(data.advances)) data.advances = [];
+    const index = data.advances.findIndex(a => a.id === req.params.id);
+    if (index === -1) {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy phiếu tạm ứng' });
+    }
+    data.advances[index] = {
+      ...data.advances[index],
+      ...req.body,
+      id: req.params.id
+    };
+    await saveData(data);
+    res.json({ success: true, advance: data.advances[index] });
+  } catch (err) {
+    console.error('Lỗi cập nhật phiếu tạm ứng:', err);
+    res.status(500).json({ success: false, message: 'Lỗi máy chủ khi cập nhật phiếu tạm ứng: ' + err.message });
   }
-  data.advances[index] = {
-    ...data.advances[index],
-    ...req.body,
-    id: req.params.id
-  };
-  await saveData(data);
-  res.json({ success: true, advance: data.advances[index] });
 });
 
 app.delete('/api/advances/:id', async (req, res) => {
-  const data = await readData();
-  data.advances = data.advances.filter(a => a.id !== req.params.id);
-  await saveData(data);
-  res.json({ success: true });
+  try {
+    const data = await readData();
+    if (!Array.isArray(data.advances)) data.advances = [];
+    data.advances = data.advances.filter(a => a.id !== req.params.id);
+    await saveData(data);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Lỗi xóa phiếu tạm ứng:', err);
+    res.status(500).json({ success: false, message: 'Lỗi máy chủ khi xóa phiếu tạm ứng: ' + err.message });
+  }
 });
 
 // 8. Sao lưu và khôi phục

@@ -2174,6 +2174,10 @@ function initModals() {
 
   document.getElementById('formAdvance')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const form = e.currentTarget;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    const originalBtnText = submitBtn ? submitBtn.textContent : 'Lưu Phiếu Tạm Ứng';
+
     const date = document.getElementById('advanceModalDate').value;
     const teamId = document.getElementById('advanceModalTeamId').value;
     const amount = parseFloat(document.getElementById('advanceModalAmount').value) || 0;
@@ -2181,22 +2185,50 @@ function initModals() {
     const reason = document.getElementById('advanceModalReason').value;
     const note = document.getElementById('advanceModalNote').value;
 
+    if (!teamId) {
+      showToast('Vui lòng chọn Đội Khoán', 'error');
+      return;
+    }
+    if (amount <= 0) {
+      showToast('Vui lòng nhập số tiền ứng lớn hơn 0', 'error');
+      return;
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Đang lưu...';
+    }
+
     try {
       const res = await fetch('/api/advances', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ date, teamId, amount, recipient, reason, note })
       });
-      const json = await res.json();
-      if (json.success) {
+      const text = await res.text();
+      let json = {};
+      try {
+        json = JSON.parse(text);
+      } catch (_) {
+        throw new Error('Máy chủ trả về lỗi không hợp lệ (HTTP ' + res.status + ')');
+      }
+
+      if (res.ok && json.success) {
         showToast('Đã tạo phiếu tạm ứng thành công!', 'success');
         closeAllModals();
         await refreshData();
         renderAdvancesTable();
+      } else {
+        showToast(json.message || 'Không thể lưu phiếu tạm ứng', 'error');
       }
     } catch (err) {
       console.error(err);
-      showToast('Lỗi khi tạo phiếu tạm ứng', 'error');
+      showToast(err.message || 'Lỗi khi tạo phiếu tạm ứng', 'error');
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalBtnText;
+      }
     }
   });
   // Modal Chia Sẻ Link Cho Điện Thoại (4G Online)
@@ -2371,6 +2403,8 @@ async function refreshData() {
   }
 }
 
+let toastHideTimer = null;
+
 function showToast(message, type = 'success') {
   const toast = document.getElementById('toast');
   const msgEl = document.getElementById('toastMsg');
@@ -2380,15 +2414,21 @@ function showToast(message, type = 'success') {
 
   msgEl.textContent = message;
 
-  if (type === 'error') {
-    iconEl.setAttribute('data-lucide', 'alert-circle');
-    iconEl.className = 'w-5 h-5 text-rose-400';
-  } else if (type === 'info') {
-    iconEl.setAttribute('data-lucide', 'info');
-    iconEl.className = 'w-5 h-5 text-blue-400';
-  } else {
-    iconEl.setAttribute('data-lucide', 'check-circle');
-    iconEl.className = 'w-5 h-5 text-emerald-400';
+  if (iconEl) {
+    let iconName = 'check-circle';
+    let iconClass = 'w-5 h-5 text-emerald-400';
+    if (type === 'error') {
+      iconName = 'alert-circle';
+      iconClass = 'w-5 h-5 text-rose-400';
+    } else if (type === 'info') {
+      iconName = 'info';
+      iconClass = 'w-5 h-5 text-blue-400';
+    }
+    const freshIcon = document.createElement('i');
+    freshIcon.id = 'toastIcon';
+    freshIcon.setAttribute('data-lucide', iconName);
+    freshIcon.setAttribute('class', iconClass);
+    iconEl.replaceWith(freshIcon);
   }
 
   if (window.lucide) lucide.createIcons();
@@ -2396,7 +2436,8 @@ function showToast(message, type = 'success') {
   toast.classList.remove('translate-y-24', 'opacity-0');
   toast.classList.add('translate-y-0', 'opacity-100');
 
-  setTimeout(() => {
+  if (toastHideTimer) clearTimeout(toastHideTimer);
+  toastHideTimer = setTimeout(() => {
     toast.classList.remove('translate-y-0', 'opacity-100');
     toast.classList.add('translate-y-24', 'opacity-0');
   }, 3000);
