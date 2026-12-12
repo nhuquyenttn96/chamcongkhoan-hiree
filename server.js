@@ -50,6 +50,64 @@ function normalizeData(raw) {
   };
 }
 
+// Tính lại thành tiền cho các bản ghi chấm công theo đơn giá mới nhất của đội (trừ thợ có đơn giá riêng)
+function recalculateAttendanceAmounts(data, targetTeamId = null) {
+  if (!data || !Array.isArray(data.attendance) || !Array.isArray(data.teams)) return false;
+  const otMultiplier = Number(data.settings && data.settings.defaultOtMultiplier) || 1.5;
+  let changed = false;
+
+  data.attendance.forEach(rec => {
+    if (!rec) return;
+    if (targetTeamId && rec.teamId !== targetTeamId) return;
+
+    const team = data.teams.find(t => t.id === rec.teamId);
+    if (!team) return;
+
+    const teamRate = Number(team.defaultRate) || 0;
+    const prevRate = Number(rec.rate) || 0;
+    const prevAmount = Number(rec.totalAmount) || 0;
+
+    if (rec.type === 'DETAIL' && Array.isArray(rec.workerRecords) && rec.workerRecords.length > 0) {
+      let totalComputedAmount = 0;
+      rec.workerRecords.forEach(wRec => {
+        const worker = (team.workers || []).find(w => w.id === wRec.workerId);
+        const hasCustomRate = worker && worker.rate !== undefined && worker.rate !== null && worker.rate !== '' && Number(worker.rate) > 0;
+        const workerRate = hasCustomRate ? Number(worker.rate) : teamRate;
+        const workDay = Number(wRec.workDay) || 0;
+        const otHours = Number(wRec.otHours) || 0;
+        const workerAmount = Math.round((workDay + (otHours / 8) * otMultiplier) * workerRate);
+
+        if (Number(wRec.rate) !== workerRate || Number(wRec.amount) !== workerAmount) {
+          wRec.rate = workerRate;
+          wRec.amount = workerAmount;
+          changed = true;
+        }
+        totalComputedAmount += workerAmount;
+      });
+
+      if (prevRate !== teamRate || prevAmount !== totalComputedAmount || rec.teamName !== team.name) {
+        rec.rate = teamRate;
+        rec.totalAmount = totalComputedAmount;
+        rec.teamName = team.name;
+        changed = true;
+      }
+    } else {
+      const totalWorkDays = Number(rec.totalWorkDays) || 0;
+      const otHours = Number(rec.otHours) || 0;
+      const totalAmount = Math.round((totalWorkDays + (otHours / 8) * otMultiplier) * teamRate);
+
+      if (prevRate !== teamRate || prevAmount !== totalAmount || rec.teamName !== team.name) {
+        rec.rate = teamRate;
+        rec.totalAmount = totalAmount;
+        rec.teamName = team.name;
+        changed = true;
+      }
+    }
+  });
+
+  return changed;
+}
+
 // Đọc dữ liệu: Ưu tiên Firebase Cloud vĩnh viễn, fallback Cloud KV, /tmp và local JSON
 async function readData() {
   // 1. ƯU TIÊN SỐ 1: Firebase Realtime Database Cloud (Lưu trữ vĩnh viễn toàn cầu)
@@ -241,9 +299,13 @@ app.get('/api/online-status', async (req, res) => {
   });
 });
 
-// 1. Lấy toàn bộ dữ liệu
+// 1. Lấy toàn bộ dữ liệu (tự động đồng bộ lại thành tiền nếu đơn giá đội đã cập nhật)
 app.get('/api/data', async (req, res) => {
   const data = await readData();
+  const changed = recalculateAttendanceAmounts(data, null);
+  if (changed) {
+    await saveData(data);
+  }
   res.json({ success: true, data });
 });
 
@@ -251,6 +313,7 @@ app.get('/api/data', async (req, res) => {
 app.post('/api/settings', async (req, res) => {
   const data = await readData();
   data.settings = { ...data.settings, ...req.body };
+  recalculateAttendanceAmounts(data, null);
   await saveData(data);
   res.json({ success: true, settings: data.settings });
 });
@@ -279,11 +342,19 @@ app.put('/api/teams/:id', async (req, res) => {
   if (index === -1) {
     return res.status(404).json({ success: false, message: 'Không tìm thấy đội khoán' });
   }
-  data.teams[index] = {
+  const updatedTeam = {
     ...data.teams[index],
     ...req.body,
     id: req.params.id
   };
+  if (req.body.defaultRate !== undefined) {
+    updatedTeam.defaultRate = Number(req.body.defaultRate) || 0;
+  }
+  data.teams[index] = updatedTeam;
+
+  // Tự động tính lại thành tiền cho tất cả các ngày công đã chấm của đội này theo đơn giá mới nhất
+  recalculateAttendanceAmounts(data, req.params.id);
+
   await saveData(data);
   res.json({ success: true, team: data.teams[index] });
 });

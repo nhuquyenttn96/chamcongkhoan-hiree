@@ -20,6 +20,30 @@ function formatMoney(amount) {
   return new Intl.NumberFormat('vi-VN').format(Math.round(amount)) + ' đ';
 }
 
+// Tính thành tiền đồng bộ theo đơn giá mới nhất của đội (ưu tiên đơn giá riêng từng thợ nếu chấm chi tiết)
+function getRecordTotalAmount(rec, team) {
+  if (!rec) return 0;
+  const t = team || state.teams.find(x => x.id === rec.teamId);
+  const otMultiplier = Number(state.settings && state.settings.defaultOtMultiplier) || 1.5;
+  const teamRate = t ? (Number(t.defaultRate) || 0) : (Number(rec.rate) || 0);
+
+  if (rec.type === 'DETAIL' && Array.isArray(rec.workerRecords) && rec.workerRecords.length > 0) {
+    return rec.workerRecords.reduce((sum, wRec) => {
+      const worker = t && Array.isArray(t.workers) ? t.workers.find(w => w.id === wRec.workerId) : null;
+      const hasCustomRate = worker && worker.rate !== undefined && worker.rate !== null && worker.rate !== '' && Number(worker.rate) > 0;
+      const effectiveRate = hasCustomRate ? Number(worker.rate) : (teamRate > 0 ? teamRate : (Number(wRec.rate) || 0));
+      const wDay = Number(wRec.workDay) || 0;
+      const wOt = Number(wRec.otHours) || 0;
+      return sum + Math.round((wDay + (wOt / 8) * otMultiplier) * effectiveRate);
+    }, 0);
+  }
+
+  const days = Number(rec.totalWorkDays) || 0;
+  const ot = Number(rec.otHours) || 0;
+  const effectiveRate = teamRate > 0 ? teamRate : (Number(rec.rate) || 0);
+  return Math.round((days + (ot / 8) * otMultiplier) * effectiveRate);
+}
+
 // Định dạng ngày hiển thị DD/MM/YYYY
 function formatDateDisplay(dateStr) {
   if (!dateStr) return '';
@@ -298,7 +322,7 @@ function renderQuickAttendance() {
     if (rec && (rec.totalWorkDays > 0 || rec.otHours > 0)) {
       markedCount++;
       totalDaysToday += rec.totalWorkDays;
-      totalCostToday += (rec.totalAmount || 0);
+      totalCostToday += getRecordTotalAmount(rec, t);
     }
   });
 
@@ -925,7 +949,7 @@ function renderReportsView() {
 
     teamAtt.forEach(a => {
       totalDaysAll += (a.totalWorkDays || 0);
-      totalAmountAll += (a.totalAmount || 0);
+      totalAmountAll += getRecordTotalAmount(a, team);
     });
 
     teamAdv.forEach(adv => {
@@ -978,7 +1002,7 @@ function renderReportsView() {
         if (rec && (rec.totalWorkDays > 0 || rec.otHours > 0)) {
           teamMonthDays += rec.totalWorkDays;
           teamMonthOt += (rec.otHours || 0);
-          teamMonthAmount += (rec.totalAmount || 0);
+          teamMonthAmount += getRecordTotalAmount(rec, team);
 
           tbodyHtml += `
             <td class="bg-emerald-100 text-emerald-900 font-bold cursor-pointer hover:bg-emerald-200 transition" 
@@ -1018,7 +1042,7 @@ function renderReportsView() {
       teamAtt.forEach(a => {
         tDays += (a.totalWorkDays || 0);
         tOt += (a.otHours || 0);
-        tAmount += (a.totalAmount || 0);
+        tAmount += getRecordTotalAmount(a, team);
       });
 
       teamAdv.forEach(adv => {
@@ -1216,14 +1240,14 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
                 if (rec) {
                   dayWork = rec.totalWorkDays || 0;
                   dayOt = rec.otHours || 0;
-                  grandBlockAmount += (rec.totalAmount || 0);
+                  grandBlockAmount += getRecordTotalAmount(rec, team);
                 }
               } else {
                 const recs = monthAttendance.filter(a => a.date === dayStr);
                 recs.forEach(r => {
                   dayWork += (r.totalWorkDays || 0);
                   dayOt += (r.otHours || 0);
-                  grandBlockAmount += (r.totalAmount || 0);
+                  grandBlockAmount += getRecordTotalAmount(r);
                 });
               }
 
@@ -1417,7 +1441,7 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
         teamAtt.forEach(a => {
           tDays += (a.totalWorkDays || 0);
           tOt += (a.otHours || 0);
-          tAmount += (a.totalAmount || 0);
+          tAmount += getRecordTotalAmount(a, team);
         });
         teamAdv.forEach(adv => {
           tAdvance += (adv.amount || 0);
@@ -1580,7 +1604,7 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
     teamAtt.forEach(a => {
       tDays += (a.totalWorkDays || 0);
       tOt += (a.otHours || 0);
-      tAmount += (a.totalAmount || 0);
+      tAmount += getRecordTotalAmount(a, team);
     });
     teamAdv.forEach(adv => {
       tAdvance += (adv.amount || 0);
@@ -1662,7 +1686,7 @@ document.getElementById('btnPrintSettlement')?.addEventListener('click', () => {
     teamAtt.forEach(a => {
       tDays += (a.totalWorkDays || 0);
       tOt += (a.otHours || 0);
-      tAmount += (a.totalAmount || 0);
+      tAmount += getRecordTotalAmount(a, team);
     });
 
     teamAdv.forEach(adv => {
@@ -1805,7 +1829,7 @@ document.getElementById('btnPrintMatrix')?.addEventListener('click', () => {
       if (rec && (rec.totalWorkDays > 0 || rec.otHours > 0)) {
         teamMonthDays += (rec.totalWorkDays || 0);
         teamMonthOt += (rec.otHours || 0);
-        teamMonthAmount += (rec.totalAmount || 0);
+        teamMonthAmount += getRecordTotalAmount(rec, team);
 
         tbodyHtml += `
           <td class="p-0.5 border border-gray-400 has-work ${isSunday ? 'is-sunday' : ''}">
