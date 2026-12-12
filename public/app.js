@@ -11,6 +11,9 @@ const state = {
   advances: [],
   selectedDate: getTodayString(),
   selectedMonth: getCurrentMonthString(),
+  reportMode: 'ALL', // 'ALL' (Toàn công trình), 'RANGE' (Từ ngày -> Đến ngày), 'MONTH' (Theo Tháng)
+  reportStartDate: '',
+  reportEndDate: '',
   currentTab: 'tab-quick'
 };
 
@@ -74,6 +77,7 @@ function getCurrentMonthString() {
 // Khởi chạy khi DOM sẵn sàng
 document.addEventListener('DOMContentLoaded', () => {
   initDateControls();
+  initReportControls();
   initTabs();
   initModals();
   fetchInitialData();
@@ -913,39 +917,260 @@ document.getElementById('detailSelectDate')?.addEventListener('change', renderDe
 // TAB 3: BẢNG CÔNG & XUẤT EXCEL BÁO CÁO
 // ========================================================
 
-function renderReportsView() {
-  const monthInput = document.getElementById('reportSelectMonth');
-  if (monthInput && !monthInput.value) {
-    monthInput.value = state.selectedMonth;
+function initReportControls() {
+  document.querySelectorAll('.report-mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.getAttribute('data-report-mode');
+      state.reportMode = mode;
+      if (mode === 'RANGE') {
+        const bounds = getDataDateBounds();
+        const startInput = document.getElementById('reportStartDate');
+        const endInput = document.getElementById('reportEndDate');
+        if (startInput && !startInput.value) {
+          startInput.value = state.reportStartDate || bounds.minDate;
+          state.reportStartDate = startInput.value;
+        }
+        if (endInput && !endInput.value) {
+          endInput.value = state.reportEndDate || bounds.maxDate;
+          state.reportEndDate = endInput.value;
+        }
+      }
+      renderReportsView();
+    });
+  });
+
+  document.getElementById('reportStartDate')?.addEventListener('change', (e) => {
+    state.reportStartDate = e.target.value;
+    renderReportsView();
+  });
+
+  document.getElementById('reportEndDate')?.addEventListener('change', (e) => {
+    state.reportEndDate = e.target.value;
+    renderReportsView();
+  });
+
+  document.getElementById('reportSelectMonth')?.addEventListener('change', (e) => {
+    state.selectedMonth = e.target.value;
+    renderReportsView();
+  });
+
+  document.getElementById('reportFilterTeam')?.addEventListener('change', renderReportsView);
+}
+
+// Tìm ngày nhỏ nhất và lớn nhất trong toàn bộ dữ liệu chấm công / tạm ứng
+function getDataDateBounds() {
+  const dates = [];
+  (state.attendance || []).forEach(a => {
+    if (a && a.date && ((a.totalWorkDays || 0) > 0 || (a.otHours || 0) > 0)) {
+      dates.push(a.date);
+    }
+  });
+  (state.advances || []).forEach(adv => {
+    if (adv && adv.date) {
+      dates.push(adv.date);
+    }
+  });
+  dates.sort();
+  const today = getTodayString();
+  if (dates.length === 0) {
+    return { minDate: today, maxDate: today, hasData: false };
   }
-  const selectedMonth = monthInput ? monthInput.value : state.selectedMonth;
+  return { minDate: dates[0], maxDate: dates[dates.length - 1], hasData: true };
+}
+
+// Liệt kê danh sách từng ngày YYYY-MM-DD trong khoảng [startDate, endDate]
+function getDateListInRange(startDate, endDate) {
+  if (!startDate || !endDate) return [];
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  if (!sy || !sm || !sd || !ey || !em || !ed) return [];
+
+  const cur = new Date(sy, sm - 1, sd);
+  const end = new Date(ey, em - 1, ed);
+  const list = [];
+  let guard = 0;
+
+  while (cur <= end && guard < 366) {
+    const y = cur.getFullYear();
+    const m = cur.getMonth() + 1;
+    const d = cur.getDate();
+    const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const dayOfWeek = cur.getDay();
+    list.push({
+      dateStr,
+      year: y,
+      month: m,
+      day: d,
+      dayOfWeek,
+      isSunday: dayOfWeek === 0
+    });
+    cur.setDate(cur.getDate() + 1);
+    guard++;
+  }
+  return list;
+}
+
+// Liệt kê các tháng (YYYY-MM) nằm trong khoảng [startDate, endDate]
+function getMonthsInRange(startDate, endDate) {
+  if (!startDate || !endDate) return [];
+  const [sy, sm] = startDate.split('-').map(Number);
+  const [ey, em] = endDate.split('-').map(Number);
+  if (!sy || !sm || !ey || !em) return [];
+
+  const months = [];
+  let y = sy;
+  let m = sm;
+  let guard = 0;
+  while ((y < ey || (y === ey && m <= em)) && guard < 24) {
+    const monthStr = String(m).padStart(2, '0');
+    const yearStr = String(y);
+    months.push({
+      year: y,
+      month: m,
+      monthStr,
+      yearStr,
+      monthKey: `${yearStr}-${monthStr}`,
+      daysInMonth: new Date(y, m, 0).getDate()
+    });
+    m++;
+    if (m > 12) {
+      m = 1;
+      y++;
+    }
+    guard++;
+  }
+  return months;
+}
+
+// Lấy thông tin kỳ báo cáo đang chọn (dùng chung cho Tab 3, Xuất Excel, In A4 Dọc & A4 Ngang)
+function getReportPeriod() {
+  const mode = state.reportMode || 'ALL';
+  const bounds = getDataDateBounds();
+
+  if (mode === 'MONTH') {
+    const monthInput = document.getElementById('reportSelectMonth');
+    if (monthInput && !monthInput.value) {
+      monthInput.value = state.selectedMonth;
+    }
+    const selectedMonth = (monthInput && monthInput.value) ? monthInput.value : state.selectedMonth;
+    const [yearStr, monthStr] = selectedMonth.split('-');
+    const year = parseInt(yearStr);
+    const month = parseInt(monthStr);
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const startDate = `${selectedMonth}-01`;
+    const endDate = `${selectedMonth}-${String(daysInMonth).padStart(2, '0')}`;
+
+    return {
+      mode: 'MONTH',
+      startDate,
+      endDate,
+      label: `Tháng ${monthStr}/${yearStr}`,
+      shortLabel: `Tháng ${monthStr}/${yearStr}`,
+      kpiDaysTitle: `Tổng Công Tháng ${monthStr}/${yearStr}`,
+      fileSuffix: `Thang_${selectedMonth}`,
+      attendance: state.attendance.filter(a => a.date && a.date.startsWith(selectedMonth)),
+      advances: state.advances.filter(adv => adv.date && adv.date.startsWith(selectedMonth)),
+      dateList: getDateListInRange(startDate, endDate),
+      monthsList: getMonthsInRange(startDate, endDate)
+    };
+  }
+
+  if (mode === 'RANGE') {
+    const startInput = document.getElementById('reportStartDate');
+    const endInput = document.getElementById('reportEndDate');
+    let startDate = (startInput && startInput.value) ? startInput.value : (state.reportStartDate || bounds.minDate);
+    let endDate = (endInput && endInput.value) ? endInput.value : (state.reportEndDate || bounds.maxDate);
+
+    if (startDate > endDate) {
+      const tmp = startDate;
+      startDate = endDate;
+      endDate = tmp;
+    }
+
+    if (startInput && !startInput.value) startInput.value = startDate;
+    if (endInput && !endInput.value) endInput.value = endDate;
+
+    return {
+      mode: 'RANGE',
+      startDate,
+      endDate,
+      label: `Từ ${formatDateDisplay(startDate)} đến ${formatDateDisplay(endDate)}`,
+      shortLabel: `${formatDateDisplay(startDate)} → ${formatDateDisplay(endDate)}`,
+      kpiDaysTitle: `Tổng Công (${formatDateDisplay(startDate)} → ${formatDateDisplay(endDate)})`,
+      fileSuffix: `${startDate}_den_${endDate}`,
+      attendance: state.attendance.filter(a => a.date && a.date >= startDate && a.date <= endDate),
+      advances: state.advances.filter(adv => adv.date && adv.date >= startDate && adv.date <= endDate),
+      dateList: getDateListInRange(startDate, endDate),
+      monthsList: getMonthsInRange(startDate, endDate)
+    };
+  }
+
+  // Mặc định: ALL (Toàn công trình)
+  const startDate = bounds.minDate;
+  const endDate = bounds.maxDate;
+  const rangeText = bounds.hasData
+    ? `${formatDateDisplay(startDate)} → ${formatDateDisplay(endDate)}`
+    : 'Chưa có dữ liệu';
+
+  return {
+    mode: 'ALL',
+    startDate,
+    endDate,
+    label: bounds.hasData ? `Toàn công trình (${rangeText})` : 'Toàn công trình',
+    shortLabel: rangeText,
+    kpiDaysTitle: 'Tổng Công (Toàn Công Trình)',
+    fileSuffix: bounds.hasData ? `Toan_Cong_Trinh_${startDate}_den_${endDate}` : 'Toan_Cong_Trinh',
+    attendance: [...state.attendance],
+    advances: [...state.advances],
+    dateList: getDateListInRange(startDate, endDate),
+    monthsList: getMonthsInRange(startDate, endDate)
+  };
+}
+
+function renderReportsView() {
+  const period = getReportPeriod();
   const filterTeamId = document.getElementById('reportFilterTeam')?.value || 'ALL';
 
-  document.getElementById('reportMonthLabel').textContent = selectedMonth;
+  // Đồng bộ UI 3 nút chế độ xem
+  document.querySelectorAll('.report-mode-btn').forEach(btn => {
+    const isActive = btn.getAttribute('data-report-mode') === period.mode;
+    if (isActive) {
+      btn.classList.add('bg-blue-600', 'text-white', 'shadow-sm');
+      btn.classList.remove('text-slate-600', 'hover:text-slate-900');
+    } else {
+      btn.classList.remove('bg-blue-600', 'text-white', 'shadow-sm');
+      btn.classList.add('text-slate-600', 'hover:text-slate-900');
+    }
+  });
 
-  // Lấy số ngày trong tháng được chọn
-  const [yearStr, monthStr] = selectedMonth.split('-');
-  const year = parseInt(yearStr);
-  const month = parseInt(monthStr);
-  const daysInMonth = new Date(year, month, 0).getDate();
+  document.getElementById('reportAllInfoBox')?.classList.toggle('hidden', period.mode !== 'ALL');
+  document.getElementById('reportRangeBox')?.classList.toggle('hidden', period.mode !== 'RANGE');
+  document.getElementById('reportMonthBox')?.classList.toggle('hidden', period.mode !== 'MONTH');
+
+  const allRangeTextEl = document.getElementById('reportAllRangeText');
+  if (allRangeTextEl) allRangeTextEl.textContent = period.shortLabel;
+
+  const daysTitleEl = document.getElementById('reportDaysTitle');
+  if (daysTitleEl) daysTitleEl.textContent = period.kpiDaysTitle;
+
+  document.getElementById('reportMonthLabel').textContent = period.label;
 
   // Lọc danh sách đội
   const activeTeams = filterTeamId === 'ALL' 
     ? state.teams 
     : state.teams.filter(t => t.id === filterTeamId);
 
-  // Tính toán KPI Tổng Hợp Tháng
+  // Tính toán KPI Tổng Hợp Kỳ
   let totalDaysAll = 0;
   let totalAmountAll = 0;
   let totalAdvanceAll = 0;
 
-  // Lọc attendance trong tháng
-  const monthAttendance = state.attendance.filter(a => a.date && a.date.startsWith(selectedMonth));
-  const monthAdvances = state.advances.filter(adv => adv.date && adv.date.startsWith(selectedMonth));
+  const periodAttendance = period.attendance;
+  const periodAdvances = period.advances;
 
   activeTeams.forEach(team => {
-    const teamAtt = monthAttendance.filter(a => a.teamId === team.id);
-    const teamAdv = monthAdvances.filter(adv => adv.teamId === team.id);
+    const teamAtt = periodAttendance.filter(a => a.teamId === team.id);
+    const teamAdv = periodAdvances.filter(adv => adv.teamId === team.id);
 
     teamAtt.forEach(a => {
       totalDaysAll += (a.totalWorkDays || 0);
@@ -967,16 +1192,18 @@ function renderReportsView() {
   // 1. RENDER MA TRẬN CHẤM CÔNG (GRID MATRIX)
   const matrixTable = document.getElementById('matrixTable');
   if (matrixTable) {
+    const dateList = period.dateList;
+    const isMultiMonth = period.monthsList.length > 1;
+
     let theadHtml = `
       <thead>
         <tr>
           <th class="sticky-col">Đội Khoán / Ngày</th>
     `;
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dayDate = new Date(year, month - 1, day);
-      const isSunday = dayDate.getDay() === 0;
-      theadHtml += `<th class="${isSunday ? 'text-red-500 font-bold bg-red-50' : ''}">${day}</th>`;
-    }
+    dateList.forEach(d => {
+      const colLabel = isMultiMonth ? `${d.day}/${d.month}` : `${d.day}`;
+      theadHtml += `<th class="${d.isSunday ? 'text-red-500 font-bold bg-red-50' : ''}" title="${formatDateDisplay(d.dateStr)}">${colLabel}</th>`;
+    });
     theadHtml += `
           <th class="font-bold bg-blue-50 text-blue-800">Tổng Công</th>
           <th class="font-bold bg-amber-50 text-amber-800">Tổng OT</th>
@@ -987,39 +1214,36 @@ function renderReportsView() {
 
     let tbodyHtml = '<tbody>';
     activeTeams.forEach(team => {
-      let teamMonthDays = 0;
-      let teamMonthOt = 0;
-      let teamMonthAmount = 0;
+      let teamPeriodDays = 0;
+      let teamPeriodOt = 0;
+      let teamPeriodAmount = 0;
 
       tbodyHtml += `<tr><td class="sticky-col text-slate-800">${escapeHtml(team.name)}</td>`;
 
-      for (let day = 1; day <= daysInMonth; day++) {
-        const dayStr = `${selectedMonth}-${String(day).padStart(2, '0')}`;
-        const rec = monthAttendance.find(a => a.date === dayStr && a.teamId === team.id);
-        const dayDate = new Date(year, month - 1, day);
-        const isSunday = dayDate.getDay() === 0;
+      dateList.forEach(d => {
+        const rec = periodAttendance.find(a => a.date === d.dateStr && a.teamId === team.id);
 
         if (rec && (rec.totalWorkDays > 0 || rec.otHours > 0)) {
-          teamMonthDays += rec.totalWorkDays;
-          teamMonthOt += (rec.otHours || 0);
-          teamMonthAmount += getRecordTotalAmount(rec, team);
+          teamPeriodDays += rec.totalWorkDays;
+          teamPeriodOt += (rec.otHours || 0);
+          teamPeriodAmount += getRecordTotalAmount(rec, team);
 
           tbodyHtml += `
             <td class="bg-emerald-100 text-emerald-900 font-bold cursor-pointer hover:bg-emerald-200 transition" 
-                title="${team.name} - Ngày ${dayStr}: ${rec.totalWorkDays} công, OT: ${rec.otHours || 0}h"
-                onclick="quickEditMatrixCell('${team.id}', '${dayStr}')">
+                title="${team.name} - Ngày ${formatDateDisplay(d.dateStr)}: ${rec.totalWorkDays} công, OT: ${rec.otHours || 0}h"
+                onclick="quickEditMatrixCell('${team.id}', '${d.dateStr}')">
               ${rec.totalWorkDays}${rec.otHours ? `<span class="text-[9px] text-amber-700 block font-normal">+${rec.otHours}h</span>` : ''}
             </td>
           `;
         } else {
-          tbodyHtml += `<td class="${isSunday ? 'bg-slate-100/60' : ''} text-slate-300 cursor-pointer hover:bg-slate-200" onclick="quickEditMatrixCell('${team.id}', '${dayStr}')">•</td>`;
+          tbodyHtml += `<td class="${d.isSunday ? 'bg-slate-100/60' : ''} text-slate-300 cursor-pointer hover:bg-slate-200" onclick="quickEditMatrixCell('${team.id}', '${d.dateStr}')">•</td>`;
         }
-      }
+      });
 
       tbodyHtml += `
-        <td class="font-bold text-blue-700 bg-blue-50">${teamMonthDays}</td>
-        <td class="font-bold text-amber-700 bg-amber-50">${teamMonthOt}h</td>
-        <td class="font-bold text-emerald-700 bg-emerald-50 text-right pr-2">${formatMoney(teamMonthAmount)}</td>
+        <td class="font-bold text-blue-700 bg-blue-50">${teamPeriodDays}</td>
+        <td class="font-bold text-amber-700 bg-amber-50">${teamPeriodOt}h</td>
+        <td class="font-bold text-emerald-700 bg-emerald-50 text-right pr-2">${formatMoney(teamPeriodAmount)}</td>
       </tr>`;
     });
 
@@ -1031,8 +1255,8 @@ function renderReportsView() {
   const costTableBody = document.getElementById('reportTeamCostTableBody');
   if (costTableBody) {
     costTableBody.innerHTML = activeTeams.map(team => {
-      const teamAtt = monthAttendance.filter(a => a.teamId === team.id);
-      const teamAdv = monthAdvances.filter(adv => adv.teamId === team.id);
+      const teamAtt = periodAttendance.filter(a => a.teamId === team.id);
+      const teamAdv = periodAdvances.filter(adv => adv.teamId === team.id);
 
       let tDays = 0;
       let tOt = 0;
@@ -1074,23 +1298,13 @@ function quickEditMatrixCell(teamId, dateStr) {
   switchTab('tab-quick');
 }
 
-document.getElementById('reportSelectMonth')?.addEventListener('change', (e) => {
-  state.selectedMonth = e.target.value;
-  renderReportsView();
-});
-document.getElementById('reportFilterTeam')?.addEventListener('change', renderReportsView);
-
 // XUẤT EXCEL DẠNG LỊCH THÁNG (CALENDAR GRID 7 CỘT THỨ 2 -> CHỦ NHẬT ĐỎ) + TỔNG HỢP THANH TOÁN
 document.getElementById('btnExportExcel')?.addEventListener('click', async () => {
-  const selectedMonth = document.getElementById('reportSelectMonth')?.value || state.selectedMonth;
+  const period = getReportPeriod();
   const rawFilterTeam = document.getElementById('reportFilterTeam')?.value || 'ALL';
-  const [yearStr, monthStr] = selectedMonth.split('-');
-  const year = parseInt(yearStr);
-  const month = parseInt(monthStr);
-  const daysInMonth = new Date(year, month, 0).getDate();
 
-  const monthAttendance = state.attendance.filter(a => a.date && a.date.startsWith(selectedMonth));
-  const monthAdvances = state.advances.filter(adv => adv.date && adv.date.startsWith(selectedMonth));
+  const periodAttendance = period.attendance;
+  const periodAdvances = period.advances;
 
   const isFilterAll = (!rawFilterTeam || rawFilterTeam === 'ALL');
   const targetTeams = isFilterAll ? state.teams : state.teams.filter(t => t.id === rawFilterTeam);
@@ -1116,13 +1330,12 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
       };
 
       // ----------------------------------------------------
-      // SHEET 1: LỊCH CHẤM CÔNG THÁNG (ĐÚNG 7 CỘT THỨ + 1 CỘT TỔNG TUẦN = 8 CỘT)
+      // SHEET 1: LỊCH CHẤM CÔNG (ĐÚNG 7 CỘT THỨ + 1 CỘT TỔNG TUẦN = 8 CỘT)
       // ----------------------------------------------------
       const ws1 = workbook.addWorksheet('Lich_Cham_Cong', {
         pageSetup: { orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 }
       });
 
-      // 7 ngày trong tuần + 1 cột tổng tuần
       for (let c = 1; c <= 7; c++) {
         ws1.getColumn(c).width = 15;
       }
@@ -1133,8 +1346,8 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
       // Tiêu đề chính
       ws1.mergeCells(currentRow, 1, currentRow, 8);
       const title1 = ws1.getCell(currentRow, 1);
-      title1.value = `BẢNG LỊCH CHẤM CÔNG - THÁNG ${monthStr}/${yearStr}`;
-      title1.font = { name: 'Times New Roman', size: 16, bold: true, color: { argb: 'FF1E3A8A' } };
+      title1.value = `BẢNG LỊCH CHẤM CÔNG - ${period.label.toUpperCase()}`;
+      title1.font = { name: 'Times New Roman', size: 15, bold: true, color: { argb: 'FF1E3A8A' } };
       title1.alignment = { vertical: 'middle', horizontal: 'center' };
       ws1.getRow(currentRow).height = 32;
       currentRow++;
@@ -1148,26 +1361,26 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
       ws1.getRow(currentRow).height = 20;
       currentRow += 2;
 
-      // Hàm vẽ một khối Lịch Tháng cho 1 Đội hoặc Toàn công trường
-      function renderCalendarBlock(team, isGrandTotal = false) {
-        // Dòng Tiêu Đề Đội
+      // Hàm vẽ một khối Lịch Tháng cho 1 Tháng + 1 Đội (hoặc Toàn công trường)
+      function renderCalendarBlock(monthInfo, team, isGrandTotal = false) {
+        const { year, month, monthStr, yearStr, monthKey, daysInMonth } = monthInfo;
+
         ws1.mergeCells(currentRow, 1, currentRow, 8);
         const teamHeaderCell = ws1.getCell(currentRow, 1);
         if (isGrandTotal) {
-          teamHeaderCell.value = `TỔNG HỢP TOÀN CÔNG TRƯỜNG (TẤT CẢ CÁC ĐỘI)`;
+          teamHeaderCell.value = `THÁNG ${monthStr}/${yearStr} — TỔNG HỢP TOÀN CÔNG TRƯỜNG (TẤT CẢ CÁC ĐỘI)`;
           teamHeaderCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
           teamHeaderCell.font = { name: 'Times New Roman', size: 12, bold: true, color: { argb: 'FF1E40AF' } };
         } else {
-          teamHeaderCell.value = `ĐỘI KHOÁN: ${team.name.toUpperCase()}   |   Đại diện: ${team.leader || '---'}   |   Đơn giá: ${(team.defaultRate || 0).toLocaleString('vi-VN')} đ/công`;
+          teamHeaderCell.value = `THÁNG ${monthStr}/${yearStr} — ĐỘI KHOÁN: ${team.name.toUpperCase()}   |   Đại diện: ${team.leader || '---'}   |   Đơn giá: ${(team.defaultRate || 0).toLocaleString('vi-VN')} đ/công`;
           teamHeaderCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
-          teamHeaderCell.font = { name: 'Times New Roman', size: 12, bold: true, color: { argb: 'FF0F172A' } };
+          teamHeaderCell.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: 'FF0F172A' } };
         }
         teamHeaderCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
         teamHeaderCell.border = darkBorder;
         ws1.getRow(currentRow).height = 26;
         currentRow++;
 
-        // Hàng Tiêu Đề Thứ (Thứ 2 -> Chủ Nhật + Tổng Tuần)
         const weekdays = ['THỨ HAI', 'THỨ BA', 'THỨ TƯ', 'THỨ NĂM', 'THỨ SÁU', 'THỨ BẢY', 'CHỦ NHẬT', 'TỔNG TUẦN'];
         const headerRow = ws1.getRow(currentRow);
         headerRow.height = 26;
@@ -1179,15 +1392,12 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
           cell.alignment = { vertical: 'middle', horizontal: 'center' };
 
           if (idx === 6) {
-            // Chủ Nhật: Đỏ nổi bật
             cell.font = { name: 'Times New Roman', size: 10, bold: true, color: { argb: 'FFDC2626' } };
             cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
           } else if (idx === 5) {
-            // Thứ Bảy
             cell.font = { name: 'Times New Roman', size: 10, bold: true, color: { argb: 'FF475569' } };
             cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
           } else if (idx === 7) {
-            // Tổng Tuần
             cell.font = { name: 'Times New Roman', size: 10, bold: true, color: { argb: 'FF1E40AF' } };
             cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
           } else {
@@ -1197,9 +1407,8 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
         });
         currentRow++;
 
-        // Tính ngày đầu tháng rơi vào thứ mấy (0: CN, 1: T2, ..., 6: T7)
         const firstDay = new Date(year, month - 1, 1).getDay();
-        const startCol = (firstDay === 0) ? 6 : (firstDay - 1); // Đưa T2 về 0, CN về 6
+        const startCol = (firstDay === 0) ? 6 : (firstDay - 1);
 
         let currentDayNum = 1;
         let weekIndex = 1;
@@ -1231,24 +1440,27 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
               cellDate.border = thinBorder;
               cellVal.border = thinBorder;
             } else {
-              const dayStr = `${selectedMonth}-${String(currentDayNum).padStart(2, '0')}`;
+              const dayStr = `${monthKey}-${String(currentDayNum).padStart(2, '0')}`;
+              const inRange = (!period.startDate || dayStr >= period.startDate) && (!period.endDate || dayStr <= period.endDate);
               let dayWork = 0;
               let dayOt = 0;
 
-              if (team) {
-                const rec = monthAttendance.find(a => a.date === dayStr && a.teamId === team.id);
-                if (rec) {
-                  dayWork = rec.totalWorkDays || 0;
-                  dayOt = rec.otHours || 0;
-                  grandBlockAmount += getRecordTotalAmount(rec, team);
+              if (inRange) {
+                if (team) {
+                  const rec = periodAttendance.find(a => a.date === dayStr && a.teamId === team.id);
+                  if (rec) {
+                    dayWork = rec.totalWorkDays || 0;
+                    dayOt = rec.otHours || 0;
+                    grandBlockAmount += getRecordTotalAmount(rec, team);
+                  }
+                } else {
+                  const recs = periodAttendance.filter(a => a.date === dayStr);
+                  recs.forEach(r => {
+                    dayWork += (r.totalWorkDays || 0);
+                    dayOt += (r.otHours || 0);
+                    grandBlockAmount += getRecordTotalAmount(r);
+                  });
                 }
-              } else {
-                const recs = monthAttendance.filter(a => a.date === dayStr);
-                recs.forEach(r => {
-                  dayWork += (r.totalWorkDays || 0);
-                  dayOt += (r.otHours || 0);
-                  grandBlockAmount += getRecordTotalAmount(r);
-                });
               }
 
               weekTotalDays += dayWork;
@@ -1256,19 +1468,22 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
               grandBlockDays += dayWork;
               grandBlockOt += dayOt;
 
-              // Dòng ngày
               cellDate.value = `Ngày ${currentDayNum}`;
               cellDate.font = { 
                 name: 'Times New Roman', 
                 size: 9, 
                 bold: isSunday, 
-                color: { argb: isSunday ? 'FFDC2626' : 'FF64748B' } 
+                color: { argb: !inRange ? 'FFCBD5E1' : (isSunday ? 'FFDC2626' : 'FF64748B') } 
               };
               cellDate.alignment = { vertical: 'middle', horizontal: 'right', indent: 1 };
               cellDate.border = { top: thinBorder.top, left: thinBorder.left, right: thinBorder.right };
 
-              // Dòng số công
-              if (dayWork > 0) {
+              if (!inRange) {
+                cellVal.value = '';
+                const outFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+                cellDate.fill = outFill;
+                cellVal.fill = outFill;
+              } else if (dayWork > 0) {
                 cellVal.value = dayOt > 0 ? `${dayWork} công (+${dayOt}h OT)` : `${dayWork} công`;
                 cellVal.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: 'FF1D4ED8' } };
               } else {
@@ -1278,21 +1493,22 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
               cellVal.alignment = { vertical: 'middle', horizontal: 'center' };
               cellVal.border = { bottom: thinBorder.bottom, left: thinBorder.left, right: thinBorder.right };
 
-              if (isSunday) {
-                const sunFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
-                cellDate.fill = sunFill;
-                cellVal.fill = sunFill;
-              } else if (isSaturday) {
-                const satFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
-                cellDate.fill = satFill;
-                cellVal.fill = satFill;
+              if (inRange) {
+                if (isSunday) {
+                  const sunFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+                  cellDate.fill = sunFill;
+                  cellVal.fill = sunFill;
+                } else if (isSaturday) {
+                  const satFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+                  cellDate.fill = satFill;
+                  cellVal.fill = satFill;
+                }
               }
 
               currentDayNum++;
             }
           }
 
-          // Cột 8: Tổng số công của Tuần
           ws1.mergeCells(currentRow, 8, currentRow + 1, 8);
           const weekCell = ws1.getCell(currentRow, 8);
           weekCell.value = `${weekTotalDays} công\n${weekTotalOt > 0 ? `(${weekTotalOt}h OT)` : ''}`.trim();
@@ -1305,7 +1521,6 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
           weekIndex++;
         }
 
-        // Dòng tổng kết tháng của khối lịch
         ws1.mergeCells(currentRow, 1, currentRow, 5);
         const sumLabel = ws1.getCell(currentRow, 1);
         sumLabel.value = `TỔNG CỘNG THÁNG ${monthStr}/${yearStr}:`;
@@ -1338,22 +1553,22 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
         sumAmtCell.border = darkBorder;
         ws1.getRow(currentRow).height = 24;
 
-        currentRow += 3; // Cách khoảng giữa các khối
+        currentRow += 3;
       }
 
-      // Nếu chọn Tất cả các đội và có từ 2 đội trở lên: vẽ khối tổng hợp toàn công trường trước
-      if (isFilterAll && targetTeams.length > 1) {
-        renderCalendarBlock(null, true);
-      }
-
-      // Vẽ từng đội (hoặc khối duy nhất nếu chưa có đội)
-      if (targetTeams.length > 0) {
-        targetTeams.forEach(t => {
-          renderCalendarBlock(t, false);
-        });
-      } else {
-        renderCalendarBlock(null, true);
-      }
+      // Vẽ từng tháng trong kỳ đang chọn
+      period.monthsList.forEach(mInfo => {
+        if (isFilterAll && targetTeams.length > 1) {
+          renderCalendarBlock(mInfo, null, true);
+        }
+        if (targetTeams.length > 0) {
+          targetTeams.forEach(t => {
+            renderCalendarBlock(mInfo, t, false);
+          });
+        } else {
+          renderCalendarBlock(mInfo, null, true);
+        }
+      });
 
       // Khối Chữ Ký Nghiệm Thu 2 Bên (Cuối Sheet 1)
       const today = new Date();
@@ -1400,8 +1615,8 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
       const totalCols2 = 10;
       ws2.mergeCells(1, 1, 1, totalCols2);
       const t2Title1 = ws2.getCell(1, 1);
-      t2Title1.value = `BẢNG TỔNG HỢP THANH TOÁN TIỀN KHOÁN - THÁNG ${monthStr}/${yearStr}`;
-      t2Title1.font = { name: 'Times New Roman', size: 16, bold: true };
+      t2Title1.value = `BẢNG TỔNG HỢP THANH TOÁN TIỀN KHOÁN - ${period.label.toUpperCase()}`;
+      t2Title1.font = { name: 'Times New Roman', size: 15, bold: true };
       t2Title1.alignment = { vertical: 'middle', horizontal: 'center' };
       ws2.getRow(1).height = 30;
 
@@ -1434,8 +1649,8 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
       let sumTotDays = 0, sumTotOt = 0, sumTotAmount = 0, sumTotAdvance = 0, sumTotRemaining = 0;
 
       targetTeams.forEach((team, idx) => {
-        const teamAtt = monthAttendance.filter(a => a.teamId === team.id);
-        const teamAdv = monthAdvances.filter(adv => adv.teamId === team.id);
+        const teamAtt = periodAttendance.filter(a => a.teamId === team.id);
+        const teamAdv = periodAdvances.filter(adv => adv.teamId === team.id);
 
         let tDays = 0, tOt = 0, tAmount = 0, tAdvance = 0;
         teamAtt.forEach(a => {
@@ -1572,7 +1787,7 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const fileName = `Lich_Cham_Cong_Thang_${selectedMonth}.xlsx`;
+      const fileName = `Lich_Cham_Cong_${period.fileSuffix}.xlsx`;
       a.download = fileName;
       document.body.appendChild(a);
       a.click();
@@ -1592,14 +1807,14 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
   }
   const summaryHeaders = ['STT', 'Đội Khoán', 'Người Đại Diện', 'SĐT', 'Đơn Giá/Công', 'Tổng Công', 'Tổng OT', 'Tổng Tiền Công', 'Đã Tạm Ứng', 'Còn Lại Phải Trả'];
   const summaryRows = [
-    [`BẢNG TỔNG HỢP THANH TOÁN TIỀN KHOÁN - THÁNG ${selectedMonth}`],
+    [`BẢNG TỔNG HỢP THANH TOÁN TIỀN KHOÁN - ${period.label.toUpperCase()}`],
     [`Đơn vị: ${state.settings.companyName || 'Chấm công đội_HIREE'}`],
     [],
     summaryHeaders
   ];
   targetTeams.forEach((team, idx) => {
-    const teamAtt = monthAttendance.filter(a => a.teamId === team.id);
-    const teamAdv = monthAdvances.filter(adv => adv.teamId === team.id);
+    const teamAtt = periodAttendance.filter(a => a.teamId === team.id);
+    const teamAdv = periodAdvances.filter(adv => adv.teamId === team.id);
     let tDays = 0, tOt = 0, tAmount = 0, tAdvance = 0;
     teamAtt.forEach(a => {
       tDays += (a.totalWorkDays || 0);
@@ -1617,7 +1832,7 @@ document.getElementById('btnExportExcel')?.addEventListener('click', async () =>
   const wb = XLSX.utils.book_new();
   const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Tong_Hop_Thanh_Toan');
-  const fileName = `Lich_Cham_Cong_Thang_${selectedMonth}.xlsx`;
+  const fileName = `Lich_Cham_Cong_${period.fileSuffix}.xlsx`;
   XLSX.writeFile(wb, fileName);
   showToast(`Đã xuất file Excel: ${fileName}`, 'success');
 });
@@ -1643,7 +1858,7 @@ function setPrintPageOrientation(isLandscape = false) {
 
 // 1. IN QUYẾT TOÁN TIỀN (A4 DỌC)
 document.getElementById('btnPrintSettlement')?.addEventListener('click', () => {
-  const selectedMonth = document.getElementById('reportSelectMonth')?.value || state.selectedMonth;
+  const period = getReportPeriod();
   const rawFilterTeam = document.getElementById('reportFilterTeam')?.value || 'ALL';
   const isFilterAll = (!rawFilterTeam || rawFilterTeam === 'ALL');
 
@@ -1659,14 +1874,14 @@ document.getElementById('btnPrintSettlement')?.addEventListener('click', () => {
   // Cập nhật thông tin Header
   const dateFormatted = new Date().toLocaleDateString('vi-VN');
   document.getElementById('printSettlementDate').textContent = dateFormatted;
-  document.getElementById('printSettlementMonth').textContent = selectedMonth;
+  document.getElementById('printSettlementMonth').textContent = period.label.toUpperCase();
   document.getElementById('printSettlementTeamFilter').textContent = isFilterAll
     ? '(Toàn bộ các đội khoán công trình)'
     : `(Đang lọc chi tiết: ${activeTeams[0]?.name || ''})`;
 
-  // Lấy dữ liệu attendance và tạm ứng
-  const monthAttendance = state.attendance.filter(a => a.date && a.date.startsWith(selectedMonth));
-  const monthAdvances = state.advances.filter(adv => adv.date && adv.date.startsWith(selectedMonth));
+  // Lấy dữ liệu attendance và tạm ứng theo kỳ đang chọn
+  const periodAttendance = period.attendance;
+  const periodAdvances = period.advances;
 
   let totalDaysAll = 0;
   let totalOtAll = 0;
@@ -1675,8 +1890,8 @@ document.getElementById('btnPrintSettlement')?.addEventListener('click', () => {
 
   let tbodyHtml = '';
   activeTeams.forEach((team, index) => {
-    const teamAtt = monthAttendance.filter(a => a.teamId === team.id);
-    const teamAdv = monthAdvances.filter(adv => adv.teamId === team.id);
+    const teamAtt = periodAttendance.filter(a => a.teamId === team.id);
+    const teamAdv = periodAdvances.filter(adv => adv.teamId === team.id);
 
     let tDays = 0;
     let tOt = 0;
@@ -1749,9 +1964,9 @@ document.getElementById('btnPrintSettlement')?.addEventListener('click', () => {
   };
 });
 
-// 2. IN BẢNG CÔNG 30 NGÀY (A4 NGANG)
+// 2. IN BẢNG CÔNG (A4 NGANG - HỖ TRỢ CẢ 1 THÁNG LẪN KHOẢNG NHIỀU THÁNG)
 document.getElementById('btnPrintMatrix')?.addEventListener('click', () => {
-  const selectedMonth = document.getElementById('reportSelectMonth')?.value || state.selectedMonth;
+  const period = getReportPeriod();
   const rawFilterTeam = document.getElementById('reportFilterTeam')?.value || 'ALL';
   const isFilterAll = (!rawFilterTeam || rawFilterTeam === 'ALL');
 
@@ -1764,127 +1979,149 @@ document.getElementById('btnPrintMatrix')?.addEventListener('click', () => {
     return;
   }
 
-  const [yearStr, monthStr] = selectedMonth.split('-');
-  const year = parseInt(yearStr);
-  const month = parseInt(monthStr);
-  const daysInMonth = new Date(year, month, 0).getDate();
-
   const dateFormatted = new Date().toLocaleDateString('vi-VN');
   document.getElementById('printMatrixDate').textContent = dateFormatted;
-  document.getElementById('printMatrixMonth').textContent = selectedMonth;
+  document.getElementById('printMatrixMonth').textContent = period.label.toUpperCase();
   document.getElementById('printMatrixTeamFilter').textContent = isFilterAll
     ? ''
     : `(Đang lọc: ${activeTeams[0]?.name || ''})`;
 
-  const monthAttendance = state.attendance.filter(a => a.date && a.date.startsWith(selectedMonth));
-
-  // Tên thứ ngắn
+  const periodAttendance = period.attendance;
   const dayNames = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 
-  // Tạo Header
-  let theadHtml = `
-    <thead>
-      <tr class="bg-gray-100 font-bold text-gray-900 border border-gray-400">
-        <th rowspan="2" class="col-team p-1 border border-gray-400">Đội Khoán / Ngày</th>
-  `;
-  for (let day = 1; day <= daysInMonth; day++) {
-    const d = new Date(year, month - 1, day);
-    const isSunday = d.getDay() === 0;
-    theadHtml += `<th class="p-0.5 border border-gray-400 ${isSunday ? 'is-sunday' : ''}">${day}</th>`;
-  }
-  theadHtml += `
-        <th rowspan="2" class="col-sum-day p-1 border border-gray-400">Tổng Công</th>
-        <th rowspan="2" class="col-sum-ot p-1 border border-gray-400">Tổng OT</th>
-        <th rowspan="2" class="col-sum-amount p-1 border border-gray-400">Thành Tiền</th>
-      </tr>
-      <tr class="bg-gray-50 text-[6.5pt] font-semibold text-gray-700 border border-gray-400">
-  `;
-  for (let day = 1; day <= daysInMonth; day++) {
-    const d = new Date(year, month - 1, day);
-    const dayOfWeek = d.getDay();
-    const isSunday = dayOfWeek === 0;
-    theadHtml += `<th class="p-0 border border-gray-400 ${isSunday ? 'is-sunday text-red-600 font-bold' : ''}">${dayNames[dayOfWeek]}</th>`;
-  }
-  theadHtml += `</tr></thead>`;
+  // Hàm dựng 1 bảng ma trận cho 1 nhóm ngày (tối đa 31 cột ngày để vừa khít A4 ngang)
+  function buildMatrixTableHtml(daysSlice, subHeading = '', showMonthInCol = false) {
+    let theadHtml = `
+      <thead>
+        <tr class="bg-gray-100 font-bold text-gray-900 border border-gray-400">
+          <th rowspan="2" class="col-team p-1 border border-gray-400">Đội Khoán / Ngày</th>
+    `;
+    daysSlice.forEach(d => {
+      const colLabel = showMonthInCol ? `${d.day}/${d.month}` : `${d.day}`;
+      theadHtml += `<th class="p-0.5 border border-gray-400 ${d.isSunday ? 'is-sunday' : ''}">${colLabel}</th>`;
+    });
+    theadHtml += `
+          <th rowspan="2" class="col-sum-day p-1 border border-gray-400">Tổng Công</th>
+          <th rowspan="2" class="col-sum-ot p-1 border border-gray-400">Tổng OT</th>
+          <th rowspan="2" class="col-sum-amount p-1 border border-gray-400">Thành Tiền</th>
+        </tr>
+        <tr class="bg-gray-50 text-[6.5pt] font-semibold text-gray-700 border border-gray-400">
+    `;
+    daysSlice.forEach(d => {
+      theadHtml += `<th class="p-0 border border-gray-400 ${d.isSunday ? 'is-sunday text-red-600 font-bold' : ''}">${dayNames[d.dayOfWeek]}</th>`;
+    });
+    theadHtml += `</tr></thead>`;
 
-  // Tạo Body
-  let tbodyHtml = '<tbody>';
-  let totalDaysAll = 0;
-  let totalOtAll = 0;
-  let totalAmountAll = 0;
+    let tbodyHtml = '<tbody>';
+    let totalDaysAll = 0;
+    let totalOtAll = 0;
+    let totalAmountAll = 0;
 
-  activeTeams.forEach(team => {
-    let teamMonthDays = 0;
-    let teamMonthOt = 0;
-    let teamMonthAmount = 0;
+    activeTeams.forEach(team => {
+      let teamDays = 0;
+      let teamOt = 0;
+      let teamAmount = 0;
 
-    tbodyHtml += `<tr class="border border-gray-400"><td class="col-team p-1 border border-gray-400">${escapeHtml(team.name)}</td>`;
+      tbodyHtml += `<tr class="border border-gray-400"><td class="col-team p-1 border border-gray-400">${escapeHtml(team.name)}</td>`;
 
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dayStr = `${selectedMonth}-${String(day).padStart(2, '0')}`;
-      const rec = monthAttendance.find(a => a.date === dayStr && a.teamId === team.id);
-      const d = new Date(year, month - 1, day);
-      const isSunday = d.getDay() === 0;
+      daysSlice.forEach(d => {
+        const rec = periodAttendance.find(a => a.date === d.dateStr && a.teamId === team.id);
+        if (rec && (rec.totalWorkDays > 0 || rec.otHours > 0)) {
+          teamDays += (rec.totalWorkDays || 0);
+          teamOt += (rec.otHours || 0);
+          teamAmount += getRecordTotalAmount(rec, team);
 
-      if (rec && (rec.totalWorkDays > 0 || rec.otHours > 0)) {
-        teamMonthDays += (rec.totalWorkDays || 0);
-        teamMonthOt += (rec.otHours || 0);
-        teamMonthAmount += getRecordTotalAmount(rec, team);
+          tbodyHtml += `
+            <td class="p-0.5 border border-gray-400 has-work ${d.isSunday ? 'is-sunday' : ''}">
+              ${rec.totalWorkDays || 0}${rec.otHours ? `<span class="ot-text">+${rec.otHours}h</span>` : ''}
+            </td>
+          `;
+        } else {
+          tbodyHtml += `<td class="p-0.5 border border-gray-400 text-gray-300 ${d.isSunday ? 'is-sunday' : ''}">•</td>`;
+        }
+      });
 
-        tbodyHtml += `
-          <td class="p-0.5 border border-gray-400 has-work ${isSunday ? 'is-sunday' : ''}">
-            ${rec.totalWorkDays || 0}${rec.otHours ? `<span class="ot-text">+${rec.otHours}h</span>` : ''}
-          </td>
-        `;
-      } else {
-        tbodyHtml += `<td class="p-0.5 border border-gray-400 text-gray-300 ${isSunday ? 'is-sunday' : ''}">•</td>`;
-      }
-    }
+      totalDaysAll += teamDays;
+      totalOtAll += teamOt;
+      totalAmountAll += teamAmount;
 
-    totalDaysAll += teamMonthDays;
-    totalOtAll += teamMonthOt;
-    totalAmountAll += teamMonthAmount;
+      tbodyHtml += `
+        <td class="col-sum-day p-1 border border-gray-400 text-blue-900">${teamDays}</td>
+        <td class="col-sum-ot p-1 border border-gray-400 text-amber-900">${teamOt}h</td>
+        <td class="col-sum-amount p-1 border border-gray-400 text-emerald-900">${formatMoney(teamAmount)}</td>
+      </tr>`;
+    });
+    tbodyHtml += '</tbody>';
 
-    tbodyHtml += `
-      <td class="col-sum-day p-1 border border-gray-400 text-blue-900">${teamMonthDays}</td>
-      <td class="col-sum-ot p-1 border border-gray-400 text-amber-900">${teamMonthOt}h</td>
-      <td class="col-sum-amount p-1 border border-gray-400 text-emerald-900">${formatMoney(teamMonthAmount)}</td>
-    </tr>`;
-  });
-  tbodyHtml += '</tbody>';
+    let tfootHtml = `
+      <tfoot>
+        <tr class="bg-gray-100 font-bold border-2 border-gray-600 text-gray-950">
+          <td class="col-team p-1 border border-gray-400 uppercase text-[7pt]">Tổng Công / Ngày</td>
+    `;
+    daysSlice.forEach(d => {
+      let dayWorkSum = 0;
+      periodAttendance
+        .filter(a => a.date === d.dateStr && activeTeams.some(t => t.id === a.teamId))
+        .forEach(a => { dayWorkSum += (a.totalWorkDays || 0); });
 
-  // Tạo Footer tổng hợp công theo từng ngày
-  let tfootHtml = `
-    <tfoot>
-      <tr class="bg-gray-100 font-bold border-2 border-gray-600 text-gray-950">
-        <td class="col-team p-1 border border-gray-400 uppercase text-[7pt]">Tổng Công / Ngày</td>
-  `;
-  for (let day = 1; day <= daysInMonth; day++) {
-    const dayStr = `${selectedMonth}-${String(day).padStart(2, '0')}`;
-    const d = new Date(year, month - 1, day);
-    const isSunday = d.getDay() === 0;
-
-    let dayWorkSum = 0;
-    monthAttendance
-      .filter(a => a.date === dayStr && activeTeams.some(t => t.id === a.teamId))
-      .forEach(a => { dayWorkSum += (a.totalWorkDays || 0); });
+      tfootHtml += `
+        <td class="p-0.5 border border-gray-400 ${d.isSunday ? 'is-sunday' : ''} ${dayWorkSum > 0 ? 'font-black text-blue-950' : 'text-gray-400'}">
+          ${dayWorkSum > 0 ? dayWorkSum : '-'}
+        </td>
+      `;
+    });
 
     tfootHtml += `
-      <td class="p-0.5 border border-gray-400 ${isSunday ? 'is-sunday' : ''} ${dayWorkSum > 0 ? 'font-black text-blue-950' : 'text-gray-400'}">
-        ${dayWorkSum > 0 ? dayWorkSum : '-'}
-      </td>
+          <td class="col-sum-day p-1 border border-gray-400 text-blue-950 font-black">${totalDaysAll}</td>
+          <td class="col-sum-ot p-1 border border-gray-400 text-amber-950 font-black">${totalOtAll}h</td>
+          <td class="col-sum-amount p-1 border border-gray-400 text-emerald-950 font-black">${formatMoney(totalAmountAll)}</td>
+        </tr>
+      </tfoot>
     `;
+
+    const headingHtml = subHeading
+      ? `<p class="text-[10px] font-bold text-gray-800 uppercase mb-1 mt-2">${subHeading}</p>`
+      : '';
+    return {
+      html: `${headingHtml}<table class="w-full text-center border-collapse print-table-matrix">${theadHtml}${tbodyHtml}${tfootHtml}</table>`,
+      totalDaysAll,
+      totalOtAll,
+      totalAmountAll
+    };
   }
 
-  tfootHtml += `
-        <td class="col-sum-day p-1 border border-gray-400 text-blue-950 font-black">${totalDaysAll}</td>
-        <td class="col-sum-ot p-1 border border-gray-400 text-amber-950 font-black">${totalOtAll}h</td>
-        <td class="col-sum-amount p-1 border border-gray-400 text-emerald-950 font-black">${formatMoney(totalAmountAll)}</td>
-      </tr>
-    </tfoot>
-  `;
+  const wrapper = document.getElementById('printMatrixWrapper');
+  if (wrapper) {
+    if (period.dateList.length <= 31) {
+      const showMonth = period.monthsList.length > 1;
+      const built = buildMatrixTableHtml(period.dateList, '', showMonth);
+      wrapper.innerHTML = built.html;
+    } else {
+      // Khoảng ngày > 31 ngày: tách gọn theo từng tháng để luôn vừa khít khổ A4 ngang
+      let combinedHtml = '';
+      let grandDays = 0;
+      let grandOt = 0;
+      let grandAmount = 0;
 
-  document.getElementById('printMatrixTable').innerHTML = theadHtml + tbodyHtml + tfootHtml;
+      period.monthsList.forEach(mInfo => {
+        const monthDays = period.dateList.filter(d => d.dateStr.startsWith(mInfo.monthKey));
+        if (monthDays.length === 0) return;
+        const built = buildMatrixTableHtml(monthDays, `Chi tiết Tháng ${mInfo.monthStr}/${mInfo.yearStr}`, false);
+        combinedHtml += built.html;
+        grandDays += built.totalDaysAll;
+        grandOt += built.totalOtAll;
+        grandAmount += built.totalAmountAll;
+      });
+
+      combinedHtml += `
+        <div class="mt-2 p-2 bg-gray-100 border-2 border-gray-700 flex items-center justify-between text-xs font-black text-gray-900">
+          <span>TỔNG CỘNG TOÀN KỲ (${period.shortLabel}):</span>
+          <span>${grandDays} công &nbsp;|&nbsp; ${grandOt}h OT &nbsp;|&nbsp; Thành tiền: ${formatMoney(grandAmount)}</span>
+        </div>
+      `;
+      wrapper.innerHTML = combinedHtml;
+    }
+  }
 
   // Kích hoạt in A4 Ngang
   setPrintPageOrientation(true);

@@ -44,7 +44,7 @@
         <div>
           <h1 class="text-lg md:text-xl font-bold tracking-tight flex items-center gap-2">
             Chấm công đội_HIREE
-            <span class="text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full" title="Dữ liệu lưu trữ vĩnh viễn trên Google Firebase Cloud 24/7">v3.8 🔥 Cloud</span>
+            <span class="text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full" title="Dữ liệu lưu trữ vĩnh viễn trên Google Firebase Cloud 24/7">v3.9 🔥 Cloud</span>
           </h1>
           <p id="topProjectName" class="text-xs text-blue-200">Chấm công đội_HIREE • Quản lý công nhật & đội khoán</p>
         </div>
@@ -292,41 +292,79 @@
     <!-- ========================================== -->
     <section id="tab-reports" class="tab-content hidden space-y-4">
       <!-- Bộ lọc báo cáo -->
-      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-        <div class="flex flex-wrap items-center gap-3">
-          <div>
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 space-y-3">
+        <!-- Hàng 1: 3 nút chế độ xem nhanh + Nút Xuất / In -->
+        <div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-bold text-slate-600 mr-1">Chế độ xem:</span>
+            <div class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5" role="group">
+              <button type="button" data-report-mode="ALL" class="report-mode-btn px-3 py-1.5 text-xs font-bold rounded-md transition bg-blue-600 text-white shadow-sm">
+                Toàn công trình
+              </button>
+              <button type="button" data-report-mode="RANGE" class="report-mode-btn px-3 py-1.5 text-xs font-bold rounded-md transition text-slate-600 hover:text-slate-900">
+                Từ ngày → Đến ngày
+              </button>
+              <button type="button" data-report-mode="MONTH" class="report-mode-btn px-3 py-1.5 text-xs font-bold rounded-md transition text-slate-600 hover:text-slate-900">
+                Theo Tháng
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnExportExcel" class="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 rounded-lg shadow transition text-xs md:text-sm">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+              <span>XUẤT EXCEL</span>
+            </button>
+            <button id="btnPrintSettlement" class="flex items-center gap-1.5 bg-blue-700 hover:bg-blue-800 text-white font-bold px-3 py-2 rounded-lg shadow transition text-xs md:text-sm">
+              <i data-lucide="receipt" class="w-4 h-4"></i>
+              <span>IN QUYẾT TOÁN TIỀN (A4 DỌC)</span>
+            </button>
+            <button id="btnPrintMatrix" class="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-2 rounded-lg shadow transition text-xs md:text-sm">
+              <i data-lucide="calendar" class="w-4 h-4"></i>
+              <span>IN BẢNG CÔNG (A4 NGANG)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Hàng 2: Chi tiết khoảng thời gian & Lọc Đội Khoán -->
+        <div class="pt-3 border-t border-slate-100 flex flex-wrap items-end gap-3">
+          <!-- Thông báo khi chọn Toàn công trình -->
+          <div id="reportAllInfoBox" class="flex items-center gap-2 bg-blue-50 border border-blue-200 text-blue-800 px-3 py-2 rounded-lg text-xs font-semibold">
+            <i data-lucide="calendar-range" class="w-4 h-4 text-blue-600 shrink-0"></i>
+            <span>Đang tổng hợp toàn bộ công trình: <b id="reportAllRangeText">--</b></span>
+          </div>
+
+          <!-- Bộ chọn Từ ngày -> Đến ngày -->
+          <div id="reportRangeBox" class="hidden flex flex-wrap items-end gap-2">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Từ ngày:</label>
+              <input type="date" id="reportStartDate" class="text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Đến ngày:</label>
+              <input type="date" id="reportEndDate" class="text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+          </div>
+
+          <!-- Bộ chọn Theo Tháng -->
+          <div id="reportMonthBox" class="hidden">
             <label class="block text-xs font-semibold text-slate-600 mb-1">Xem Theo Tháng:</label>
-            <input type="month" id="reportSelectMonth" class="text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <input type="month" id="reportSelectMonth" class="text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
 
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Đội Khoán:</label>
-            <select id="reportFilterTeam" class="text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 min-w-[200px]">
+            <select id="reportFilterTeam" class="text-sm font-semibold bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 min-w-[220px]">
               <option value="ALL">-- Tất cả các đội khoán --</option>
             </select>
           </div>
         </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <button id="btnExportExcel" class="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 rounded-lg shadow transition text-xs md:text-sm">
-            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
-            <span>XUẤT EXCEL LỊCH THÁNG</span>
-          </button>
-          <button id="btnPrintSettlement" class="flex items-center gap-1.5 bg-blue-700 hover:bg-blue-800 text-white font-bold px-3 py-2 rounded-lg shadow transition text-xs md:text-sm">
-            <i data-lucide="receipt" class="w-4 h-4"></i>
-            <span>IN QUYẾT TOÁN TIỀN (A4 DỌC)</span>
-          </button>
-          <button id="btnPrintMatrix" class="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-2 rounded-lg shadow transition text-xs md:text-sm">
-            <i data-lucide="calendar" class="w-4 h-4"></i>
-            <span>IN BẢNG CÔNG 30 NGÀY (A4 NGANG)</span>
-          </button>
-        </div>
       </div>
 
-      <!-- Thống kê tổng kết tháng -->
+      <!-- Thống kê tổng kết kỳ đang chọn -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
-          <p class="text-xs text-slate-500 font-medium">Tổng Công Tháng</p>
+          <p id="reportDaysTitle" class="text-xs text-slate-500 font-medium">Tổng Công (Toàn Công Trình)</p>
           <p id="reportTotalDays" class="text-xl font-extrabold text-blue-600 mt-1">0 công</p>
         </div>
         <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
@@ -343,12 +381,12 @@
         </div>
       </div>
 
-      <!-- Ma Trận Chấm Công Toàn Tháng (Grid Matrix) -->
+      <!-- Ma Trận Chấm Công (Grid Matrix) -->
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div class="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+        <div class="p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-xs md:text-sm font-bold text-slate-700 flex items-center gap-2">
             <i data-lucide="calendar-days" class="w-4 h-4 text-blue-600"></i>
-            BẢNG MA TRẬN CHẤM CÔNG THÁNG <span id="reportMonthLabel">--</span>
+            <span>BẢNG MA TRẬN CHẤM CÔNG:</span> <span id="reportMonthLabel" class="text-blue-700">--</span>
           </h3>
           <span class="text-[11px] text-slate-500">Màu xanh: đã chấm • Bấm vào ô số công để chỉnh sửa nhanh</span>
         </div>
@@ -775,7 +813,7 @@
 
     <div class="text-center my-4">
       <h2 class="text-base md:text-lg font-black uppercase text-gray-900 tracking-wider">BẢNG QUYẾT TOÁN TIỀN KHOÁN CÔNG TRÌNH</h2>
-      <p class="text-xs font-bold text-gray-700 mt-1">KỲ QUYẾT TOÁN: THÁNG <span id="printSettlementMonth" class="text-blue-900">--</span></p>
+      <p class="text-xs font-bold text-gray-700 mt-1">KỲ QUYẾT TOÁN: <span id="printSettlementMonth" class="text-blue-900">--</span></p>
       <p id="printSettlementTeamFilter" class="text-[11px] text-gray-500 italic mt-0.5"></p>
     </div>
 
@@ -848,8 +886,8 @@
         <p class="text-[11px] text-gray-600">Dự Án: <span class="font-semibold text-gray-800">ĐÀ LẠT</span></p>
       </div>
       <div class="w-2/4 text-center">
-        <h2 class="text-sm md:text-base font-black uppercase text-gray-900 tracking-wider">BẢNG MA TRẬN CHẤM CÔNG CHI TIẾT 30 NGÀY</h2>
-        <p class="text-xs font-bold text-gray-700 mt-0.5">THÁNG <span id="printMatrixMonth" class="text-blue-900">--</span> <span id="printMatrixTeamFilter" class="font-normal italic"></span></p>
+        <h2 class="text-sm md:text-base font-black uppercase text-gray-900 tracking-wider">BẢNG MA TRẬN CHẤM CÔNG CHI TIẾT</h2>
+        <p class="text-xs font-bold text-gray-700 mt-0.5"><span id="printMatrixMonth" class="text-blue-900">--</span> <span id="printMatrixTeamFilter" class="font-normal italic"></span></p>
       </div>
       <div class="w-1/4 text-right">
         <p class="text-[11px] text-gray-600">Ngày in: <span id="printMatrixDate" class="font-medium text-gray-800"></span></p>
@@ -857,10 +895,10 @@
       </div>
     </div>
 
-    <!-- Bảng ma trận 30 ngày vừa vặn trang in -->
-    <div class="mt-2.5 print-matrix-wrapper">
+    <!-- Bảng ma trận vừa vặn trang in -->
+    <div id="printMatrixWrapper" class="mt-2.5 print-matrix-wrapper space-y-3">
       <table id="printMatrixTable" class="w-full text-center border-collapse print-table-matrix">
-        <!-- Render động bằng JS với 30 ngày và ngày trong tuần -->
+        <!-- Render động bằng JS -->
       </table>
     </div>
 
